@@ -1,11 +1,11 @@
 # DayLens — personal screen watcher
 
-Fedora GNOME/Wayland first. This is a first MVP, not a finished AI coach. No cloud, accounts, raw screenshot archive, or API keys.
+Fedora KDE Plasma/Wayland first; GNOME also supported by design. This is a first MVP, not a finished AI coach. No cloud, accounts, raw screenshot archive, or API keys.
 
 ## Install on Fedora
 
 ```sh
-sudo dnf install python3 python3-gobject python3-dbus python3-pillow gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good pipewire-gstreamer tesseract tesseract-langpack-eng xdg-desktop-portal xdg-desktop-portal-gnome
+sudo dnf install python3 python3-gobject python3-dbus python3-pillow gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good pipewire-gstreamer tesseract tesseract-langpack-eng xdg-desktop-portal xdg-desktop-portal-kde
 ```
 
 Use Fedora's system Python (not a default isolated virtual environment), because the GI and D-Bus bindings are installed by DNF. Run as your normal desktop user, never root.
@@ -18,7 +18,7 @@ python3 -m unittest discover -s tests -v
 python3 -m daylens watch
 ```
 
-Choose the monitor you personally use in GNOME's screen-share dialog. The portal's recording indicator remains visible. No permission bypass or unattended login startup. A new session may require permission again. Stop with Ctrl+C or GNOME's stop-sharing control.
+Choose the monitor you personally use in KDE's screen-share dialog. GNOME users should install xdg-desktop-portal-gnome instead of the KDE backend. The portal's recording indicator remains visible. No permission bypass or unattended login startup. A new session may require permission again. Stop with Ctrl+C or the desktop's stop-sharing control.
 
 In a second terminal in this repository:
 
@@ -33,14 +33,14 @@ Pause stops OCR and activity logging, not the authorized video stream itself; st
 
 ## Low-resource mode (recommended)
 
-The default uses grayscale frames at 1280 pixels wide, a bounded capture pipeline, a single OCR subprocess with one OpenMP thread, lower CPU scheduling priority, compact SQLite intervals and streaming report aggregation. No LLM, browser server or GUI process stays resident. Capture still uses the authorized desktop video stream, so GNOME and PipeWire overhead is additional.
+The default uses 1280-pixel-wide JPEG frames, grayscale thumbnails, a bounded capture pipeline, a single OCR subprocess with one OpenMP thread, lower CPU scheduling priority, compact SQLite intervals and streaming report aggregation. No LLM, browser server or GUI process stays resident. Capture still uses the authorized desktop video stream, so KWin/GNOME and PipeWire overhead is additional.
 
 For an optional memory guard on Fedora with systemd user scopes:
 
 ```sh
 systemd-run --user --scope --unit=daylens-watch \
   -p MemoryAccounting=yes -p MemoryHigh=200M -p MemoryMax=350M \
-  -p CPUAccounting=yes -p CPUWeight=20 \
+  -p CPUWeight=20 \
   python3 -m daylens watch
 ```
 
@@ -60,7 +60,7 @@ For even smaller frames, use `python3 -m daylens watch --width 960` (may reduce 
 - Sample authorized PipeWire frames every five seconds by default, with a reduced-rate GStreamer pipeline. Single monitor.
 - Compare grayscale thumbnails; OCR changed content and refresh at least once per minute when frames are available.
 - Tesseract OCR in memory; keyword rules classify study topics, programming, entertainment or unknown. No OCR text, URLs, images or window titles are written to disk.
-- GNOME lock-state check fails closed. No-input time is flagged after five minutes, not assumed to be distraction. Sensitive OCR keywords cause samples to be discarded, but this is not a comprehensive privacy filter: stop sharing before banking, passwords or confidential work.
+- KDE/GNOME lock-state checks fail closed. On KDE Wayland, input idle time is unavailable in this build; the report must not be interpreted as showing zero idle time. GNOME flags no-input time after five minutes. Sensitive OCR keywords cause samples to be discarded, but this is not a comprehensive privacy filter: stop sharing before banking, passwords or confidential work.
 - SQLite records derived labels and bounded observed intervals; missing frames, sleep gaps, pauses and lock periods are not intentionally counted. Sampling is approximate.
 - Local HTML report refreshes every five minutes, at midnight while running, and on exit. If not running at midnight, the next start also generates yesterday's report. No internet connection is needed after dependency installation.
 
@@ -68,6 +68,6 @@ Data lives under `~/.local/share/daylens/` (or XDG_DATA_HOME). Reports are in `r
 
 ## Limitations and next steps
 
-The real GNOME/PipeWire capture path needs testing on your Fedora laptop. If the portal closes, restart manually. Some desktops may not expose the required lock-state API; this build intentionally refuses to analyze frames in that case. Static screens may yield no new frames on some compositors. One screen only. Heuristic classification can misinterpret visible text and cannot establish actual learning or attention.
+The KDE/GNOME PipeWire capture path needs testing on your Fedora laptop. Use `python3 -m daylens watch --verbose` for frame counts and detailed GStreamer errors. No image or OCR content is logged. If the portal closes, restart manually. Some desktops may not expose the required lock-state API; this build intentionally refuses to analyze frames in that case. Static screens may yield no new frames on some compositors. One screen only. Heuristic classification can misinterpret visible text and cannot establish actual learning or attention.
 
 Next: ActivityWatch/browser context, more reliable session aggregation, local Ollama classification and evidence-grounded daily summaries, interactive dashboard, and an opt-in user service after capture is validated. No distribution or multi-user work.

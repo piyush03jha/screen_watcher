@@ -1,5 +1,6 @@
-"""Consent-based GNOME Wayland capture via the ScreenCast portal."""
+"""Consent-based KDE/GNOME Wayland capture via the ScreenCast portal."""
 import os
+import time
 import uuid
 
 import dbus
@@ -18,6 +19,9 @@ SESSION = "org.freedesktop.portal.Session"
 class Capture:
     def __init__(self, width=1280):
         self.width = width
+        self.is_kde = 'KDE' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper()
+        self.lock_warning = False
+        self.last_buffer = None
         DBusGMainLoop(set_as_default=True)
         Gst.init(None)
         self.bus = dbus.SessionBus()
@@ -90,13 +94,24 @@ class Capture:
         self.fd = fd.take()
         self.pipeline = Gst.parse_launch(
             f"pipewiresrc fd={self.fd} path={node} do-timestamp=true ! "
-            "queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
-            "videorate drop-only=true ! video/x-raw,framerate=1/1 ! "
-            f"videoconvert ! videoscale ! video/x-raw,format=GRAY8,width={self.width},pixel-aspect-ratio=1/1 ! "
+            "queue name=gate max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
+            f"videoconvert ! videoscale ! video/x-raw,format=I420,width={self.width},pixel-aspect-ratio=1/1 ! "
             "jpegenc quality=80 ! appsink name=frames max-buffers=1 drop=true sync=false")
+        # Drop excess frames BEFORE conversion, without negotiating a fixed frame rate
+        # with KWin. Only one frame per second reaches the JPEG encoder.
+        gate = self.pipeline.get_by_name("gate").get_static_pad("src")
+        gate.add_probe(Gst.PadProbeType.BUFFER, self.throttle)
         self.sink = self.pipeline.get_by_name("frames")
         if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            self.pump()
             raise RuntimeError("Unable to start PipeWire stream.")
+
+    def throttle(self, pad, info):
+        now = time.monotonic()
+        if self.last_buffer is not None and now - self.last_buffer < 1:
+            return Gst.PadProbeReturn.DROP
+        self.last_buffer = now
+        return Gst.PadProbeReturn.OK
 
     def pump(self):
         context = GLib.MainContext.default()
@@ -107,19 +122,33 @@ class Capture:
         if self.pipeline:
             msg = self.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
             if msg:
-                raise RuntimeError("Screen stream stopped; restart and grant permission again.")
+                source = msg.src.get_name() if msg.src else "unknown"
+                if msg.type == Gst.MessageType.ERROR:
+                    error, debug = msg.parse_error()
+                    raise RuntimeError(f"GStreamer error [{source}]: {error.message}\nDetails: {debug or 'none'}")
+                raise RuntimeError(f"Screen stream ended (EOS from {source}); start a new authorized session.")
 
     def locked(self):
-        # Fail closed when GNOME's lock state cannot be verified.
-        try:
-            saver = dbus.Interface(self.bus.get_object(
-                "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"),
-                "org.gnome.ScreenSaver")
-            return bool(saver.GetActive(timeout=2))
-        except dbus.DBusException:
-            return True
+        # KDE and GNOME expose different screen-lock interfaces. Fail closed.
+        service = "org.freedesktop.ScreenSaver" if self.is_kde else "org.gnome.ScreenSaver"
+        paths = ("/ScreenSaver", "/org/freedesktop/ScreenSaver") if self.is_kde else ("/org/gnome/ScreenSaver",)
+        for path in paths:
+            try:
+                active = self.bus.call_blocking(service, path, service, "GetActive", "", (), timeout=2)
+                self.lock_warning = False
+                return bool(active)
+            except dbus.DBusException:
+                continue
+        if not self.lock_warning:
+            print("DayLens: cannot verify screen lock state; analysis paused for privacy.", flush=True)
+            self.lock_warning = True
+        return True
 
     def idle_seconds(self):
+        # KDE explicitly does not support ScreenSaver.GetSessionIdleTime on Wayland.
+        # Unknown is preferable to making up inactivity statistics.
+        if self.is_kde:
+            return None
         try:
             idle = dbus.Interface(self.bus.get_object(
                 "org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core"),
@@ -128,10 +157,12 @@ class Capture:
         except dbus.DBusException:
             return None
 
-    def sample(self):
+    def sample(self, fresh=False):
         self.pump()
-        # Drain any cached frame so we do not reuse a pre-lock image.
-        self.sink.emit("try-pull-sample", 0)
+        # Discard a cached frame after a pause/lock; otherwise accept the latest
+        # frame rather than throwing it away (KWin may only send changed frames).
+        if fresh:
+            self.sink.emit("try-pull-sample", 0)
         sample = self.sink.emit("try-pull-sample", 2 * Gst.SECOND)
         self.pump()
         if sample is None:

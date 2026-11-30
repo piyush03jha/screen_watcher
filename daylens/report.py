@@ -82,7 +82,7 @@ h1{{font-size:34px;margin-bottom:4px}}small,p{{color:#aab7c8}}section{{backgroun
 <section class="grid"><div class="metric">Observed time<b>{duration(total)}</b></div><div class="metric">Study<b>{duration(totals["Study"])}</b></div><div class="metric">Development<b>{duration(totals["Development"])}</b></div><div class="metric">Productive share<b>{productive / total * 100 if total else 0:.0f}%</b></div></section>
 <section><h2>Activity distribution</h2>{bars(sorted(totals.items(), key=lambda x:-x[1]))}</section>
 <section><h2>Topics observed</h2>{bars([(f"{cat} · {topic}",sec) for (cat,topic),sec in sorted(topics.items(),key=lambda x:-x[1])])}</section>
-<section><h2>Focus indicators</h2><p>Category changes: {switches} · Longest uninterrupted observed topic: {duration(longest)} · No-input time: {duration(inactive)}</p><p>No-input time may include lectures or reading; it is not proof of distraction.</p></section>
+<section><h2>Focus indicators</h2><p>Category changes: {switches} · Longest uninterrupted observed topic: {duration(longest)} · No-input time: {duration(inactive)}</p><p>No-input time is only measured where the desktop supports it (currently GNOME, not KDE Wayland). Zero flagged time does not prove continuous activity; lectures and reading may need no input.</p></section>
 <section><h2>Tomorrow's suggestions</h2><ul>{''.join('<li>'+escape(item)+'</li>' for item in advice)}</ul></section>
 <p>Heuristic estimates, not verified accomplishments. Unobserved gaps, lock time and paused capture are excluded. Classification can be wrong; no camera, keystrokes or raw screenshot history is collected.</p></html>"""
     directory = data_dir() / "reports"

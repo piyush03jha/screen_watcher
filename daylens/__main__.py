@@ -28,7 +28,7 @@ def watch(args):
     if not shutil.which("tesseract"):
         raise RuntimeError("Install tesseract before starting.")
     if os.environ.get("XDG_SESSION_TYPE") != "wayland":
-        raise RuntimeError("This first version requires a GNOME Wayland session.")
+        raise RuntimeError("DayLens requires a KDE or GNOME Wayland session.")
     root = data_dir()
     lock = (root / "watch.lock").open("a")
     try:
@@ -49,9 +49,14 @@ def watch(args):
     thumbnail = None
     activity = None
     last_ocr = 0
+    fresh = True
+    samples = 0
+    missing = 0
     try:
         print("Select your own monitor in the system screen-sharing dialog. Stop with Ctrl+C or the desktop sharing indicator.", flush=True)
         cap.start()
+        if cap.is_kde:
+            print("KDE Wayland detected. Idle-input metrics are not available yet.", flush=True)
         print("DayLens recording: local-only; raw screenshots and OCR text are not saved.", flush=True)
         if (root / "paused").exists():
             print("Paused marker exists. Use python3 -m daylens resume to resume analysis.", flush=True)
@@ -69,12 +74,28 @@ def watch(args):
                 last_report = time.monotonic()
             if (root / "paused").exists() or cap.locked():
                 previous = thumbnail = activity = None
+                fresh = True
+                missing = 0
             else:
-                frame = cap.sample()
+                frame = cap.sample(fresh=fresh)
+                fresh = False
+                if frame is None:
+                    missing += 1
+                    if missing == 3:
+                        print("No new frames received for three samples. Try changing the visible screen.", flush=True)
+                else:
+                    missing = 0
+                    samples += 1
+                    if samples == 1:
+                        print("First screen frame received successfully.", flush=True)
+                    if args.verbose:
+                        print(f"Frame {samples}: {len(frame) // 1024} KiB in memory", flush=True)
                 wall = time.time()
                 mono = time.monotonic()
                 if frame is None or cap.locked() or (root / "paused").exists():
                     previous = thumbnail = activity = None
+                    if frame is not None:
+                        fresh = True
                 else:
                     idle = cap.idle_seconds()
                     with Image.open(BytesIO(frame)) as image:
@@ -90,6 +111,7 @@ def watch(args):
                             thumbnail = None
                     if cap.locked() or (root / "paused").exists():
                         previous = thumbnail = activity = None
+                        fresh = True
                     elif activity is None or activity.category == "Private":
                         previous = None
                     else:
@@ -122,6 +144,7 @@ def main():
     capture.add_argument("--interval", type=float, default=5)
     capture.add_argument("--width", type=int, default=1280, choices=(960, 1280, 1440, 1920),
                          help="Capture width in pixels; lower saves memory but may reduce OCR accuracy")
+    capture.add_argument("--verbose", action="store_true", help="Log frame counts and sizes, never screen contents")
     report = sub.add_parser("report", help="Build a local HTML daily report")
     report.add_argument("--date", type=date.fromisoformat, default=date.today())
     report.add_argument("--open", action="store_true")
