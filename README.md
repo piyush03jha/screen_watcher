@@ -33,7 +33,7 @@ Pause stops OCR and activity logging, not the authorized video stream itself; st
 
 ## Low-resource mode (recommended)
 
-The default uses 1280-pixel-wide JPEG frames, grayscale thumbnails, a bounded capture pipeline, a single OCR subprocess with one OpenMP thread, lower CPU scheduling priority, compact SQLite intervals and streaming report aggregation. No LLM, browser server or GUI process stays resident. Capture still uses the authorized desktop video stream, so KWin/GNOME and PipeWire overhead is additional.
+The default fits the portal-reported aspect ratio into an explicitly bounded 1280-pixel maximum dimension (16:9 fallback), uses grayscale JPEG, and converts only one frame on demand per sampling attempt. Both dimensions are fixed to avoid scaler overflow. Grayscale thumbnails, a bounded capture pipeline, a single OCR subprocess with one OpenMP thread, lower CPU scheduling priority, compact SQLite intervals and streaming report aggregation. No LLM, browser server or GUI process stays resident. Capture still uses the authorized desktop video stream, so KWin/GNOME and PipeWire overhead is additional.
 
 For an optional memory guard on Fedora with systemd user scopes:
 
@@ -53,7 +53,7 @@ systemctl --user show daylens-watch.scope -p MemoryCurrent -p MemoryPeak -p CPUU
 systemd-cgtop --user
 ```
 
-For even smaller frames, use `python3 -m daylens watch --width 960` (may reduce text recognition). Larger widths are available if necessary. The sampling interval remains five seconds by default. No resident AI model is planned; future AI summaries should run on demand and unload afterward.
+For even smaller frames, use `python3 -m daylens watch --width 960` (may reduce text recognition). Larger widths are available if necessary. The sampling interval remains five seconds by default. `--verbose` reports the negotiated dimensions and JPEG buffer sizes. The compositor still streams frames; conversion is demand-gated. Static screens may not produce a fresh frame on some compositors. No resident AI model is planned; future AI summaries should run on demand and unload afterward.
 
 ## Current pipeline
 

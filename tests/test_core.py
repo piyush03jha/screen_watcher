@@ -1,11 +1,21 @@
 import unittest
 from datetime import date
 from daylens.classify import classify
+from daylens.geometry import frame_size
 from daylens.report import summarize
 from daylens.store import add, bounds, connect, rows_for_day
 
 
 class CoreTests(unittest.TestCase):
+    def test_bounded_capture_geometry(self):
+        self.assertEqual(frame_size(1280, (1920, 1080)), (1280, 720))
+        self.assertEqual(frame_size(1280, (2560, 1600)), (1280, 800))
+        self.assertEqual(frame_size(1280, (1080, 1920)), (720, 1280))
+        self.assertEqual(frame_size(1280, (640, 480)), (640, 480))
+        self.assertEqual(frame_size(960), (960, 540))
+        self.assertEqual(frame_size(1280, (0, 999999999)), (1280, 720))
+        self.assertLessEqual(max(frame_size(1280, (32768, 1))), 1280)
+
     def test_classification(self):
         self.assertEqual(classify("YouTube Bayes theorem").category, "Study")
         self.assertEqual(classify("YouTube").category, "Unclassified")

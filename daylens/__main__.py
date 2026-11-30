@@ -89,7 +89,8 @@ def watch(args):
                     if samples == 1:
                         print("First screen frame received successfully.", flush=True)
                     if args.verbose:
-                        print(f"Frame {samples}: {len(frame) // 1024} KiB in memory", flush=True)
+                        width, height = cap.output_size
+                        print(f"Frame {samples}: {width}x{height}, {len(frame) // 1024} KiB JPEG buffer", flush=True)
                 wall = time.time()
                 mono = time.monotonic()
                 if frame is None or cap.locked() or (root / "paused").exists():
@@ -99,6 +100,8 @@ def watch(args):
                 else:
                     idle = cap.idle_seconds()
                     with Image.open(BytesIO(frame)) as image:
+                        if image.size != cap.output_size:
+                            raise RuntimeError(f"Decoded JPEG size {image.size} differs from negotiated size {cap.output_size}.")
                         small = image.resize((128, 72)).convert("L")
                     changed = thumbnail is None or ImageStat.Stat(ImageChops.difference(small, thumbnail)).mean[0] > 1.5
                     if changed or activity is None or mono - last_ocr >= 60:

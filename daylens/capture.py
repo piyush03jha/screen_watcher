@@ -1,7 +1,9 @@
 """Consent-based KDE/GNOME Wayland capture via the ScreenCast portal."""
 import os
-import time
 import uuid
+from threading import Event
+
+from .geometry import frame_size
 
 import dbus
 from dbus.mainloop.glib import DBusGMainLoop
@@ -21,7 +23,9 @@ class Capture:
         self.width = width
         self.is_kde = 'KDE' in os.environ.get('XDG_CURRENT_DESKTOP', '').upper()
         self.lock_warning = False
-        self.last_buffer = None
+        self.frame_requested = Event()
+        self.sink = None
+        self.output_size = None
         DBusGMainLoop(set_as_default=True)
         Gst.init(None)
         self.bus = dbus.SessionBus()
@@ -89,16 +93,20 @@ class Capture:
         if not streams:
             raise RuntimeError("No screen selected.")
         node = int(streams[0][0])
+        self.output_size = frame_size(self.width, streams[0][1].get("size"))
+        width, height = self.output_size
+        print(f"Capture raster fixed at {width}x{height} (grayscale JPEG)", flush=True)
         fd = self.portal.OpenPipeWireRemote(
             self.session, dbus.Dictionary({}, signature="sv"), timeout=15)
         self.fd = fd.take()
         self.pipeline = Gst.parse_launch(
             f"pipewiresrc fd={self.fd} path={node} do-timestamp=true ! "
             "queue name=gate max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
-            f"videoconvert ! videoscale ! video/x-raw,format=I420,width={self.width},pixel-aspect-ratio=1/1 ! "
-            "jpegenc quality=80 ! appsink name=frames max-buffers=1 drop=true sync=false")
-        # Drop excess frames BEFORE conversion, without negotiating a fixed frame rate
-        # with KWin. Only one frame per second reaches the JPEG encoder.
+            f"videoconvertscale n-threads=1 add-borders=true ! "
+            f"video/x-raw,format=GRAY8,width={width},height={height},pixel-aspect-ratio=1/1 ! "
+            "jpegenc quality=75 ! appsink name=frames max-buffers=1 drop=true sync=false async=false")
+        # Only convert a frame when the sampling loop requests one. Do not force
+        # the compositor to negotiate a fixed frame rate. No conversion while paused.
         gate = self.pipeline.get_by_name("gate").get_static_pad("src")
         gate.add_probe(Gst.PadProbeType.BUFFER, self.throttle)
         self.sink = self.pipeline.get_by_name("frames")
@@ -107,10 +115,9 @@ class Capture:
             raise RuntimeError("Unable to start PipeWire stream.")
 
     def throttle(self, pad, info):
-        now = time.monotonic()
-        if self.last_buffer is not None and now - self.last_buffer < 1:
+        if not self.frame_requested.is_set():
             return Gst.PadProbeReturn.DROP
-        self.last_buffer = now
+        self.frame_requested.clear()
         return Gst.PadProbeReturn.OK
 
     def pump(self):
@@ -159,21 +166,31 @@ class Capture:
 
     def sample(self, fresh=False):
         self.pump()
-        # Discard a cached frame after a pause/lock; otherwise accept the latest
-        # frame rather than throwing it away (KWin may only send changed frames).
-        if fresh:
-            self.sink.emit("try-pull-sample", 0)
-        sample = self.sink.emit("try-pull-sample", 2 * Gst.SECOND)
+        # Drain any late output from an earlier request. Never retain a backlog.
+        self.sink.emit("try-pull-sample", 0)
+        self.frame_requested.set()
+        try:
+            sample = self.sink.emit("try-pull-sample", 2 * Gst.SECOND)
+        finally:
+            self.frame_requested.clear()
         self.pump()
         if sample is None:
             return None
+        caps = sample.get_caps().get_structure(0)
+        actual = (caps.get_value("width"), caps.get_value("height"))
+        if actual != self.output_size:
+            raise RuntimeError(f"Unexpected capture size {actual}; expected {self.output_size}.")
         buf = sample.get_buffer()
+        if buf.get_size() > 4 * 1024 * 1024:
+            raise RuntimeError("Unexpected oversized JPEG buffer; capture stopped.")
         return buf.extract_dup(0, buf.get_size())
 
     def close(self):
+        self.frame_requested.clear()
         if self.pipeline is not None:
             self.pipeline.set_state(Gst.State.NULL)
             self.pipeline = None
+            self.sink = None
         if self.session is not None:
             try:
                 dbus.Interface(self.bus.get_object(DEST, self.session), SESSION).Close(timeout=2)
