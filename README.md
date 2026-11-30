@@ -55,6 +55,16 @@ systemd-cgtop --user
 
 For even smaller frames, use `python3 -m daylens watch --width 960` (may reduce text recognition). Larger widths are available if necessary. The sampling interval remains five seconds by default. `--verbose` reports the negotiated dimensions and JPEG buffer sizes. The compositor still streams frames; conversion is demand-gated. Static screens may not produce a fresh frame on some compositors. No resident AI model is planned; future AI summaries should run on demand and unload afterward.
 
+## Optional KDE window context
+
+```sh
+python3 -m daylens watch --window-context --verbose
+```
+
+Explicitly opt in to foreground application class and window title context. A temporary KWin 6 script sends only active-window changes and caption changes to the existing watcher D-Bus connection. No separate daemon, browser extension, permanent KWin installation or raw title history. It is loaded after screen-sharing permission and normally unloaded on exit. On abnormal termination, log out to clear the temporary script. It falls back to OCR if initialization fails. Titles can contain sensitive text; stop sharing before private activity. This feature requires testing on your Plasma version. It does not provide exact URLs or prove what the user is doing. Verbose mode prints derived categories and topics only, not OCR or titles.
+
+Reports now show classification coverage and withhold productivity recommendations when fewer than 60 minutes have been observed or coverage is below 80%. Existing rows are not reclassified because OCR text was never retained.
+
 ## Current pipeline
 
 - Sample authorized PipeWire frames every five seconds by default, with a reduced-rate GStreamer pipeline. Single monitor.

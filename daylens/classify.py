@@ -19,13 +19,34 @@ TOPICS = {
 }
 
 
-def classify(text: str) -> Activity:
-    text = text.lower()
+def classify(text: str, app: str = "", title: str = "") -> Activity:
+    # Normalize OCR whitespace, but retain the more reliable foreground identity.
+    text = " ".join(text.lower().split())
+    app = app.lower()
+    title = " ".join(title.lower().split())
+    text = title + " " + text
     def has(pattern):
         return bool(re.search(pattern, text))
     # Conservative suppression: avoid storing any activity for sensitive screens.
     if has(r"password manager|keepass|bitwarden|one.time password|\botp\b|internet banking|private browsing|incognito|recovery phrase|enter your password"):
         return Activity("Private", "Excluded", "high")
+    if has(r"daylens.{0,40}(daily review|local report)|observed time.{0,100}productive share"):
+        return Activity("Other", "Productivity review", "medium")
+    # A real IDE identity is stronger evidence than incidental academic words.
+    if re.search(r"(^|[. /-])(code|code-oss|codium|cursor|pycharm|idea|webstorm|kate|zed)([. /-]|$)", app):
+        topic = "DayLens" if "screen_watcher" in text else "Voxel3D" if "voxel3d" in text else "Programming"
+        return Activity("Development", topic, "medium")
+    terminal = bool(re.search(r"konsole|alacritty|kitty|foot|gnome-terminal|wezterm|xterm", app))
+    if has(r"screen_watcher|daylens watch|daylens/capture|git pull origin|unittest discover|gstreamer error|systemd-run.{0,80}daylens"):
+        return Activity("Development", "DayLens" if has(r"daylens|screen_watcher") else "Development tooling", "medium")
+    if terminal:
+        if has(r"git (status|diff|log|pull|push|commit)|npm (run|install)|python3? -m |traceback|dnf install|pip install"):
+            return Activity("Development", "Terminal tooling", "medium")
+        return Activity("Unclassified", "Terminal — purpose unknown")
+    # A study-related foreground title wins over background recommendations.
+    for name, pattern in TOPICS.items():
+        if re.search(pattern, title):
+            return Activity("Study", name, "medium")
     for name, pattern in TOPICS.items():
         if has(pattern):
             return Activity("Study", name, "medium")
@@ -38,4 +59,14 @@ def classify(text: str) -> Activity:
         return Activity("Unclassified", "YouTube — purpose unknown")
     if has(r"research paper|abstract.{0,80}introduction|literature review|google scholar|arxiv"):
         return Activity("Study", "Academic research", "medium")
+    if has(r"chatgpt|claude\.ai|gemini.google"):
+        return Activity("Unclassified", "AI assistant — purpose unknown")
+    if has(r"youtube") or "youtube" in title:
+        return Activity("Unclassified", "YouTube — purpose unknown")
+    if re.search(r"chrome|chromium|firefox|brave|vivaldi|edge|falkon", app):
+        return Activity("Unclassified", "Web browsing — purpose unknown")
+    if re.search(r"dolphin|nautilus|thunar", app):
+        return Activity("Other", "File management", "medium")
+    if re.search(r"okular|evince|org.kde.gwenview", app):
+        return Activity("Unclassified", "Document or image viewing — purpose unknown")
     return Activity("Unclassified", "Unknown activity")

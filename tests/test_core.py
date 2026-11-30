@@ -23,6 +23,15 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(classify("VS Visual Studio Code Voxel3D").topic, "Voxel3D")
         self.assertEqual(classify("OTP password manager probability").category, "Private")
 
+    def test_window_context_classification(self):
+        self.assertEqual(classify("probability", "code", "screen_watcher").topic, "DayLens")
+        self.assertEqual(classify("git pull origin main", "konsole").category, "Development")
+        self.assertEqual(classify("DayLens Daily review local report Probability").category, "Other")
+        self.assertEqual(classify("generic text", "google-chrome", "GATE lecture Bayes theorem").topic, "Probability")
+        self.assertEqual(classify("generic text", "google-chrome", "New Tab").category, "Unclassified")
+        self.assertEqual(classify("password manager", "code").category, "Private")
+        self.assertEqual(classify("generic text", "konsole").category, "Unclassified")
+
     def test_daily_boundary(self):
         db = connect(":memory:")
         day = date(2026, 11, 30)

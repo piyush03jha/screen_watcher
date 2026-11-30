@@ -52,9 +52,22 @@ def watch(args):
     fresh = True
     samples = 0
     missing = 0
+    context = None
+    last_context = ('', '')
     try:
         print("Select your own monitor in the system screen-sharing dialog. Stop with Ctrl+C or the desktop sharing indicator.", flush=True)
         cap.start()
+        if args.window_context and cap.is_kde:
+            from .window_context import WindowContext
+            try:
+                context = WindowContext(cap.bus)
+                context.start()
+                print("Temporary KDE window context enabled; titles are not saved.", flush=True)
+            except Exception as error:
+                if context is not None:
+                    context.close()
+                    context = None
+                print(f"Window context unavailable ({type(error).__name__}); using OCR only.", flush=True)
         if cap.is_kde:
             print("KDE Wayland detected. Idle-input metrics are not available yet.", flush=True)
         print("DayLens recording: local-only; raw screenshots and OCR text are not saved.", flush=True)
@@ -103,11 +116,18 @@ def watch(args):
                         if image.size != cap.output_size:
                             raise RuntimeError(f"Decoded JPEG size {image.size} differs from negotiated size {cap.output_size}.")
                         small = image.resize((128, 72)).convert("L")
-                    changed = thumbnail is None or ImageStat.Stat(ImageChops.difference(small, thumbnail)).mean[0] > 1.5
+                    current_context = context.value if context is not None else ("", "")
+                    changed = current_context != last_context or thumbnail is None or ImageStat.Stat(ImageChops.difference(small, thumbnail)).mean[0] > 1.5
                     if changed or activity is None or mono - last_ocr >= 60:
                         try:
-                            activity = classify(ocr(frame))
+                            activity = classify(ocr(frame), *current_context)
+                            cap.pump()
+                            if context is not None and context.value != current_context:
+                                activity = None  # Window changed during OCR; do not mix evidence.
+                            last_context = current_context
                             thumbnail = small
+                            if args.verbose:
+                                print("Classification:", activity.category + " / " + activity.topic if activity else "Window changed; sample skipped", flush=True)
                             last_ocr = mono
                         except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
                             activity = None
@@ -133,6 +153,8 @@ def watch(args):
             if time.monotonic() - deadline > args.interval:
                 deadline = time.monotonic()
     finally:
+        if context is not None:
+            context.close()
         cap.close()
         generate(db, date.today())
         db.close()
@@ -147,6 +169,7 @@ def main():
     capture.add_argument("--interval", type=float, default=5)
     capture.add_argument("--width", type=int, default=1280, choices=(960, 1280, 1440, 1920),
                          help="Capture width in pixels; lower saves memory but may reduce OCR accuracy")
+    capture.add_argument("--window-context", action="store_true", help="Opt in to temporary KDE active-window and title context in RAM")
     capture.add_argument("--verbose", action="store_true", help="Log frame counts and sizes, never screen contents")
     report = sub.add_parser("report", help="Build a local HTML daily report")
     report.add_argument("--date", type=date.fromisoformat, default=date.today())
