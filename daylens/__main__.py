@@ -1,0 +1,146 @@
+import argparse
+from datetime import date, datetime, timedelta
+import fcntl
+from io import BytesIO
+import os
+import shutil
+import subprocess
+import time
+import webbrowser
+
+from .classify import classify
+from .report import generate
+from .store import add, connect, data_dir
+
+
+def ocr(frame):
+    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11"],
+                            input=frame, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            timeout=4, check=True)
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def watch(args):
+    from PIL import Image, ImageChops, ImageStat
+    from .capture import Capture
+    if not shutil.which("tesseract"):
+        raise RuntimeError("Install tesseract before starting.")
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland":
+        raise RuntimeError("This first version requires a GNOME Wayland session.")
+    root = data_dir()
+    lock = (root / "watch.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError("DayLens is already running.")
+    db = connect()
+    cap = Capture()
+    day = date.today()
+    last_report = 0
+    previous = None
+    thumbnail = None
+    activity = None
+    last_ocr = 0
+    try:
+        print("Select your own monitor in the system screen-sharing dialog. Stop with Ctrl+C or the desktop sharing indicator.", flush=True)
+        cap.start()
+        print("DayLens recording: local-only; raw screenshots and OCR text are not saved.", flush=True)
+        if (root / "paused").exists():
+            print("Paused marker exists. Use python3 -m daylens resume to resume analysis.", flush=True)
+        generate(db, day - timedelta(days=1))
+        deadline = time.monotonic()
+        while True:
+            cap.pump()
+            current_day = date.today()
+            if current_day != day:
+                generate(db, day)
+                day = current_day
+                last_report = 0
+            if time.monotonic() - last_report >= 60:
+                generate(db, day)
+                last_report = time.monotonic()
+            if (root / "paused").exists() or cap.locked():
+                previous = thumbnail = activity = None
+            else:
+                frame = cap.sample()
+                wall = time.time()
+                mono = time.monotonic()
+                if frame is None or cap.locked() or (root / "paused").exists():
+                    previous = thumbnail = activity = None
+                else:
+                    idle = cap.idle_seconds()
+                    with Image.open(BytesIO(frame)) as image:
+                        small = image.convert("L").resize((128, 72))
+                    changed = thumbnail is None or ImageStat.Stat(ImageChops.difference(small, thumbnail)).mean[0] > 1.5
+                    if changed or activity is None or mono - last_ocr >= 60:
+                        try:
+                            activity = classify(ocr(frame))
+                            thumbnail = small
+                            last_ocr = mono
+                        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                            activity = None
+                            thumbnail = None
+                    if cap.locked() or (root / "paused").exists():
+                        previous = thumbnail = activity = None
+                    elif activity is None or activity.category == "Private":
+                        previous = None
+                    else:
+                        # Credit only bounded adjacent observations, never downtime.
+                        if previous:
+                            start, old_mono, old_activity, old_idle = previous
+                            elapsed = mono - old_mono
+                            if 0 < elapsed <= args.interval * 2 and 0 < wall - start <= args.interval * 2:
+                                add(db, start, wall, old_activity, old_idle)
+                        previous = (wall, mono, activity, idle is not None and idle >= 300)
+                    del frame
+            deadline += args.interval
+            while time.monotonic() < deadline:
+                cap.pump()
+                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+            if time.monotonic() - deadline > args.interval:
+                deadline = time.monotonic()
+    finally:
+        cap.close()
+        generate(db, date.today())
+        db.close()
+        lock.close()
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description="DayLens personal screen watcher")
+    sub = parser.add_subparsers(dest="command", required=True)
+    capture = sub.add_parser("watch", help="Request screen-sharing permission and start tracking")
+    capture.add_argument("--interval", type=float, default=5)
+    report = sub.add_parser("report", help="Build a local HTML daily report")
+    report.add_argument("--date", type=date.fromisoformat, default=date.today())
+    report.add_argument("--open", action="store_true")
+    sub.add_parser("pause", help="Pause analysis; desktop sharing remains active")
+    sub.add_parser("resume", help="Resume analysis in the authorized session")
+    args = parser.parse_args()
+    try:
+        if args.command == "watch":
+            if not 2 <= args.interval <= 60:
+                parser.error("Interval must be between 2 and 60 seconds.")
+            watch(args)
+        elif args.command == "report":
+            with connect() as db:
+                path = generate(db, args.date)
+            print(path)
+            if args.open:
+                webbrowser.open(path.as_uri())
+        elif args.command == "pause":
+            (data_dir() / "paused").touch(mode=0o600)
+            print("Analysis paused. To stop sharing entirely, stop the capture session.")
+        elif args.command == "resume":
+            (data_dir() / "paused").unlink(missing_ok=True)
+            print("Analysis resumed if a capture session is running.")
+    except KeyboardInterrupt:
+        print("\nDayLens stopped.")
+    except (RuntimeError, ImportError, OSError) as error:
+        parser.exit(1, f"DayLens: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
