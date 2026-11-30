@@ -31,6 +31,30 @@ python3 -m daylens resume
 
 Pause stops OCR and activity logging, not the authorized video stream itself; stop sharing for a complete capture stop. The pause flag persists between runs.
 
+## Low-resource mode (recommended)
+
+The default uses grayscale frames at 1280 pixels wide, a bounded capture pipeline, a single OCR subprocess with one OpenMP thread, lower CPU scheduling priority, compact SQLite intervals and streaming report aggregation. No LLM, browser server or GUI process stays resident. Capture still uses the authorized desktop video stream, so GNOME and PipeWire overhead is additional.
+
+For an optional memory guard on Fedora with systemd user scopes:
+
+```sh
+systemd-run --user --scope --unit=daylens-watch \
+  -p MemoryAccounting=yes -p MemoryHigh=200M -p MemoryMax=350M \
+  -p CPUAccounting=yes -p CPUWeight=20 \
+  python3 -m daylens watch
+```
+
+The soft limit can slow processing under pressure; the hard limit may kill the watcher or its OCR subprocess if exceeded. These are initial guardrails, not measured usage or guaranteed safe limits. They apply to the watcher scope and descendants, not desktop compositor memory.
+
+In another terminal while running:
+
+```sh
+systemctl --user show daylens-watch.scope -p MemoryCurrent -p MemoryPeak -p CPUUsageNSec
+systemd-cgtop --user
+```
+
+For even smaller frames, use `python3 -m daylens watch --width 960` (may reduce text recognition). Larger widths are available if necessary. The sampling interval remains five seconds by default. No resident AI model is planned; future AI summaries should run on demand and unload afterward.
+
 ## Current pipeline
 
 - Sample authorized PipeWire frames every five seconds by default, with a reduced-rate GStreamer pipeline. Single monitor.
@@ -38,7 +62,7 @@ Pause stops OCR and activity logging, not the authorized video stream itself; st
 - Tesseract OCR in memory; keyword rules classify study topics, programming, entertainment or unknown. No OCR text, URLs, images or window titles are written to disk.
 - GNOME lock-state check fails closed. No-input time is flagged after five minutes, not assumed to be distraction. Sensitive OCR keywords cause samples to be discarded, but this is not a comprehensive privacy filter: stop sharing before banking, passwords or confidential work.
 - SQLite records derived labels and bounded observed intervals; missing frames, sleep gaps, pauses and lock periods are not intentionally counted. Sampling is approximate.
-- Local HTML report refreshes every minute, at midnight while running, and on exit. If not running at midnight, the next start also generates yesterday's report. No internet connection is needed after dependency installation.
+- Local HTML report refreshes every five minutes, at midnight while running, and on exit. If not running at midnight, the next start also generates yesterday's report. No internet connection is needed after dependency installation.
 
 Data lives under `~/.local/share/daylens/` (or XDG_DATA_HOME). Reports are in `reports/`. The data directory is restricted to your user; it is not encrypted. To delete all history, stop the watcher first, then remove this directory. Keep it outside this public Git repository.
 

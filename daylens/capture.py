@@ -16,7 +16,8 @@ SESSION = "org.freedesktop.portal.Session"
 
 
 class Capture:
-    def __init__(self):
+    def __init__(self, width=1280):
+        self.width = width
         DBusGMainLoop(set_as_default=True)
         Gst.init(None)
         self.bus = dbus.SessionBus()
@@ -89,10 +90,10 @@ class Capture:
         self.fd = fd.take()
         self.pipeline = Gst.parse_launch(
             f"pipewiresrc fd={self.fd} path={node} do-timestamp=true ! "
-            "queue max-size-buffers=1 leaky=downstream ! "
+            "queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream ! "
             "videorate drop-only=true ! video/x-raw,framerate=1/1 ! "
-            "videoconvert ! videoscale ! video/x-raw,width=1440,pixel-aspect-ratio=1/1 ! "
-            "jpegenc quality=85 ! appsink name=frames max-buffers=1 drop=true sync=false")
+            f"videoconvert ! videoscale ! video/x-raw,format=GRAY8,width={self.width},pixel-aspect-ratio=1/1 ! "
+            "jpegenc quality=80 ! appsink name=frames max-buffers=1 drop=true sync=false")
         self.sink = self.pipeline.get_by_name("frames")
         if self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             raise RuntimeError("Unable to start PipeWire stream.")

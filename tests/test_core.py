@@ -23,6 +23,19 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(summarize(rows)[0]["Study"], 5)
         db.close()
 
+    def test_compact_storage_without_bridging_gaps(self):
+        db = connect(":memory:")
+        activity = classify("Bayes theorem")
+        for start in range(100, 400, 5):
+            add(db, start, start + 5, activity)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 1)
+        add(db, 400, 405, activity)  # Segment length capped at 300 seconds.
+        add(db, 410, 415, activity)  # Do not merge across a gap.
+        add(db, 415, 420, activity, inactive=True)  # Preserve inactivity transitions.
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 4)
+        self.assertEqual(db.execute("SELECT SUM(ended-started) FROM observations").fetchone()[0], 315)
+        db.close()
+
     def test_switches_and_gaps(self):
         rows = [("Study", "Probability", 100, 105, 0),
                 ("Study", "Probability", 105, 110, 0),

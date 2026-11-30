@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from html import escape
 
-from .store import data_dir, rows_for_day
+from .store import data_dir, iter_rows_for_day
 
 
 def duration(seconds):
@@ -48,7 +48,7 @@ def summarize(rows):
 
 
 def generate(db, day):
-    totals, topics, hours, inactive, switches, longest = summarize(rows_for_day(db, day))
+    totals, topics, hours, inactive, switches, longest = summarize(iter_rows_for_day(db, day))
     total = sum(totals.values())
     productive = totals["Study"] + totals["Development"]
     advice = []

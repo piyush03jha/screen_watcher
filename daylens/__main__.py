@@ -14,9 +14,11 @@ from .store import add, connect, data_dir
 
 
 def ocr(frame):
+    # Tesseract is transient; limit OpenMP threads to avoid competing with foreground work.
+    env = dict(os.environ, OMP_THREAD_LIMIT="1", OMP_NUM_THREADS="1")
     result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11"],
                             input=frame, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=4, check=True)
+                            timeout=4, check=True, env=env)
     return result.stdout.decode("utf-8", errors="replace")
 
 
@@ -35,7 +37,12 @@ def watch(args):
         lock.close()
         raise RuntimeError("DayLens is already running.")
     db = connect()
-    cap = Capture()
+    # Lower priority for CPU contention, without reserving any CPU time.
+    try:
+        os.nice(max(0, 10 - os.nice(0)))
+    except OSError:
+        pass
+    cap = Capture(width=args.width)
     day = date.today()
     last_report = 0
     previous = None
@@ -57,7 +64,7 @@ def watch(args):
                 generate(db, day)
                 day = current_day
                 last_report = 0
-            if time.monotonic() - last_report >= 60:
+            if time.monotonic() - last_report >= 300:
                 generate(db, day)
                 last_report = time.monotonic()
             if (root / "paused").exists() or cap.locked():
@@ -71,7 +78,7 @@ def watch(args):
                 else:
                     idle = cap.idle_seconds()
                     with Image.open(BytesIO(frame)) as image:
-                        small = image.convert("L").resize((128, 72))
+                        small = image.resize((128, 72)).convert("L")
                     changed = thumbnail is None or ImageStat.Stat(ImageChops.difference(small, thumbnail)).mean[0] > 1.5
                     if changed or activity is None or mono - last_ocr >= 60:
                         try:
@@ -97,7 +104,7 @@ def watch(args):
             deadline += args.interval
             while time.monotonic() < deadline:
                 cap.pump()
-                time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+                time.sleep(min(0.5, max(0, deadline - time.monotonic())))
             if time.monotonic() - deadline > args.interval:
                 deadline = time.monotonic()
     finally:
@@ -113,6 +120,8 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     capture = sub.add_parser("watch", help="Request screen-sharing permission and start tracking")
     capture.add_argument("--interval", type=float, default=5)
+    capture.add_argument("--width", type=int, default=1280, choices=(960, 1280, 1440, 1920),
+                         help="Capture width in pixels; lower saves memory but may reduce OCR accuracy")
     report = sub.add_parser("report", help="Build a local HTML daily report")
     report.add_argument("--date", type=date.fromisoformat, default=date.today())
     report.add_argument("--open", action="store_true")
